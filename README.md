@@ -5,16 +5,18 @@ a static highlights page.
 
 For each film logged in the diary (read from the official **Letterboxd data
 export** — no HTML scraping, no Letterboxd API), this script looks up on The
-Movie Database (TMDB):
+Movie Database (TMDB) and shows:
+
+| Film | Director | Theatrical Release (Country of Origin) | Theatrical Release (USA) | Theatrical Release (Germany) |
 
 - **Director** — first crew member with the job "Director"
-- **Studio** — the first production company
-- **Distributor** — best-effort: only release-date notes that name a company
-  (TMDB's note field is free text that often holds venues/festivals instead)
-- **German Theatrical Release** — DE theatrical (earliest type 2/3)
-- **Country of Origin Theatrical Release** — earliest theatrical in the
-  film's `origin_country`
+- **Country of Origin Theatrical Release** — earliest theatrical (type 2/3)
+  in the film's `origin_country`
 - **USA Theatrical Release** — US theatrical (earliest type 2/3)
+- **German Theatrical Release** — DE theatrical (earliest type 2/3)
+
+Rows are sorted by country-of-origin theatrical release; dates are shown as
+`DD.MM.YYYY`.
 
 ## Usage
 

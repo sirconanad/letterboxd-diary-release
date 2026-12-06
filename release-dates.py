@@ -6,15 +6,14 @@ Reads every logged film from the newest Letterboxd data export (the
 and looks up, per film, on The Movie Database (TMDB):
 
 - director (from the credits: first crew member with job "Director")
-- studio (the first production company)
-- distributor (best-effort: the note on the theatrical release dates row)
-- the German theatrical release date (DE, type 3)
 - the theatrical release in the film's country of origin (``origin_country``)
 - the US theatrical release date (US, type 3)
+- the German theatrical release date (DE, type 3)
 
 Results are cached in ``release-cache.json`` (gitignored) so re-runs and
 crash recovery cost no further API calls. The script then renders a single
-self-contained ``index.html`` highlights page with the results as a table.
+self-contained ``index.html`` highlights page with the results as a table,
+sorted by country-of-origin theatrical release.
 
 The TMDB key is read from ``../.env`` (``TMDB_API_KEY=...``), from the
 ``TMDB_API_KEY`` environment variable, or from ``--api-key``. It is never
@@ -39,7 +38,6 @@ import urllib.parse
 import urllib.request
 import zipfile
 from collections import Counter
-from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 DEFAULT_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
@@ -153,12 +151,11 @@ def save_cache(path: Path, cache: dict) -> None:
 
 
 def _theatrical_date(entry: dict, country: str) -> tuple[str, str] | None:
-    """Return (release_date_iso, note) of the theatrical release in a country.
+    """Return release_date_iso of the theatrical release in a country.
 
     Considers theatrical rows (types 2 = limited and 3 = theatrical) and
     takes the earliest of those; falls back to the premiere (type 1) only if
-    there is no theatrical row, then to any row. ``note`` often holds the
-    distributor.
+    there is no theatrical row, then to any row.
     """
     if not entry or entry.get("iso_3166_1") != country:
         return None
@@ -169,76 +166,16 @@ def _theatrical_date(entry: dict, country: str) -> tuple[str, str] | None:
     if not pool:
         return None
     best = min(pool, key=lambda d: d.get("release_date", "9999"))
-    iso = (best.get("release_date") or "")[:10] or None
-    return iso, best.get("note") or ""
-
-
-def _looks_like_distributor(note: str) -> bool:
-    """Heuristic: is this release-date note a distributor / company name?
-
-    TMDB's release-date ``note`` is free text: it may carry the distributor,
-    but just as often a venue, festival, format or certification. We accept
-    a note only if it also contains a company-ish token, and reject obvious
-    non-company strings ("–" is shown for everything else).
-    """
-    low = note.strip().lower()
-    if not low or "," in low:
-        return False
-    for bad in ("festival", "filmtage", "filmtag", "filmfest", "film feast",
-                "premiere", "preis", "prize", "award", "screening", "fest",
-                "vhs", "dvd", "blu-ray", "blu ray", "4k", "uhd", "laserdisc",
-                "digital", "vod", "svod", "re-release", "rerelease",
-                "anniversary", "rerun", "om u", "german subs", "subtitles",
-                "dubbed", "original version", "kurzfilm", "short film",
-                "anime night", "film night", "movie night", "marathon",
-                "series", "70mm", "source: imdb", "visa", "cnc ", "theatrical",
-                "version", "in ten cities", "program"):
-        if bad in low:
-            return False
-    for country in ("west germany", "germany", "usa", "united states",
-                    "u.s.a.", "uk", "united kingdom", "france", "japan",
-                    "china", "italy", "austria", "switzerland", "gdr"):
-        if country in low:
-            return False
-    for city in ("new york", "los angeles", "hollywood", "london", "paris",
-                 "berlin", "tokyo", "toronto", "cannes", "venice", "sundance",
-                 "telluride", "san francisco", "seattle", "chicago", "boston",
-                 "austin", "atlanta", "miami", "denver", "portland"):
-        if city in low:
-            return False
-    # Venue-ish words, unless the company-style token already matched.
-    for venue in ("expo", "center", "shorts", "diagonale", "milano", "milan",
-                  "now ", "imax", "festival p", "preis"):
-        if venue in low:
-            return False
-    # Any known distributor / company token present?
-    for company in ("pictures", "films", "filme", "studio", "studios",
-                    "entertainment", "distribution", "distributor", "releasing",
-                    "verleih", "production", "productions", "company", "cinema",
-                    "columbia", "warner", "universal", "paramount", "disney",
-                    "20th", "century fox", "lionsgate", "a24", "netflix", "hbo",
-                    "prime video", "apple", "mubi", "criterion", "focus",
-                    "searchlight", "sony", "mka ", "tobis", "concorde",
-                    "constantin", "pathe", "pathé", "goodfellas", "janus",
-                    "ifc ", "hallmark", "roadside", "x verleih", "camino",
-                    "neue visionen", "port au prince", "piffl", "britbox",
-                    "cbs", "hulu", "amazon", "peacock", "shudder", "youtube",
-                    "fawsome", "mubi", "max ", "sammlung", "start", "studios",
-                    "wut?", "bilder", "freibeuter"):
-        if company in low:
-            return True
-    return False
+    return (best.get("release_date") or "")[:10] or None
 
 
 def extract_release_info(data: dict) -> dict:
-    """Pull director/studio/release dates out of a TMDB movie details doc."""
+    """Pull director and theatrical release dates from a TMDB details doc."""
     director = None
     for crew in (data.get("credits") or {}).get("crew") or []:
         if crew.get("job") == "Director":
             director = crew.get("name")
             break
-    companies = data.get("production_companies") or []
-    studio = companies[0].get("name") if companies else None
 
     origin = (data.get("origin_country") or [None])[0]
 
@@ -253,24 +190,13 @@ def extract_release_info(data: dict) -> dict:
 
     return {
         "director": director,
-        "studio": studio,
         "origin_country": origin,
-        "de_release": de[0] if de else None,
-        "origin_release": origin_rel[0] if origin_rel else None,
-        "us_release": us[0] if us else None,
-        "de_note": de[1] if de else "",
-        "origin_note": origin_rel[1] if origin_rel else "",
-        "us_note": us[1] if us else "",
+        "de_release": de,
+        "origin_release": origin_rel,
+        "us_release": us,
         "tmdb_id": data.get("id"),
         "tmdb_title": data.get("title"),
     }
-
-
-def pick_distributor(film: dict) -> str | None:
-    """Choose a distributor from the stored release-date notes."""
-    return next(
-        (film[k] for k in ("de_note", "origin_note", "us_note")
-         if _looks_like_distributor(film.get(k) or "")), None)
 
 
 # ----------------------------------------------------------- lookup + render
@@ -287,9 +213,8 @@ def fill_releases(films: list[dict], tmdb: TMDB, cache: dict) -> list[dict]:
             continue
         print(f"[{i}/{len(films)}] {f['title']} ({f['year']})", flush=True)
         res = tmdb.search(f["title"], f["year"])
-        hit = {"director": None, "studio": None, "origin_country": None,
+        hit = {"director": None, "origin_country": None,
                "de_release": None, "origin_release": None, "us_release": None,
-               "de_note": "", "origin_note": "", "us_note": "",
                "tmdb_id": None, "tmdb_title": None}
         if res is None:
             print("    no TMDB match")
@@ -312,37 +237,67 @@ def esc(s) -> str:
     return html.escape(str(s), quote=False)
 
 
+COUNTRY_NAMES = {
+    "US": "USA", "GB": "UK", "JP": "Japan", "FR": "France", "DE": "Germany",
+    "IT": "Italy", "ES": "Spain", "KR": "South Korea", "CN": "China",
+    "IN": "India", "SE": "Sweden", "NO": "Norway", "DK": "Denmark",
+    "IS": "Iceland", "FI": "Finland", "PL": "Poland", "CZ": "Czechia",
+    "AT": "Austria", "CH": "Switzerland", "NL": "Netherlands", "BE": "Belgium",
+    "IE": "Ireland", "AU": "Australia", "NZ": "New Zealand", "CA": "Canada",
+    "MX": "Mexico", "BR": "Brazil", "AR": "Argentina", "CL": "Chile",
+    "CO": "Colombia", "PE": "Peru", "RU": "Russia", "UA": "Ukraine",
+    "GR": "Greece", "TR": "Turkey", "EG": "Egypt", "IL": "Israel",
+    "IR": "Iran", "PT": "Portugal", "LU": "Luxembourg", "BY": "Belarus",
+    "HU": "Hungary", "RO": "Romania", "BG": "Bulgaria", "RS": "Serbia",
+    "HR": "Croatia", "SI": "Slovenia", "SK": "Slovakia", "LT": "Lithuania",
+    "LV": "Latvia", "EE": "Estonia", "TH": "Thailand", "PH": "Philippines",
+    "MY": "Malaysia", "SG": "Singapore", "ID": "Indonesia", "VN": "Vietnam",
+    "TW": "Taiwan", "HK": "Hong Kong", "PK": "Pakistan", "ZA": "South Africa",
+    "NG": "Nigeria", "KE": "Kenya", "SA": "Saudi Arabia", "AE": "UAE",
+    "QA": "Qatar", "KZ": "Kazakhstan", "GE": "Georgia", "AM": "Armenia",
+    "AZ": "Azerbaijan", "MN": "Mongolia", "NP": "Nepal", "BD": "Bangladesh",
+    "LK": "Sri Lanka", "KH": "Cambodia", "LB": "Lebanon", "MA": "Morocco",
+    "TN": "Tunisia", "DZ": "Algeria", "CU": "Cuba", "PR": "Puerto Rico",
+    "DO": "Dominican Republic", "PY": "Paraguay", "UY": "Uruguay",
+}
+
+
+def country_name(code) -> str:
+    return COUNTRY_NAMES.get(code) or code or ""
+
+
 def fmt_date(iso) -> str:
+    """YYYY-MM-DD -> DD.MM.YYYY, or an en-dash when missing."""
     if not iso:
         return "–"
-    return iso
+    return f"{iso[8:10]}.{iso[5:7]}.{iso[0:4]}"
 
 
 def render_html(films: list[dict], generated: str) -> str:
     """Self-contained site presenting the release dates as a table."""
     ordered = sorted(films, key=lambda r: (
-        (r.get("de_release") or r.get("origin_release") or "9999"),
+        (r.get("origin_release") or "9999-99-99"),
         (r.get("title") or "").lower()))
     rows = []
     for f in ordered:
         title = esc(f["title"])
         year = esc(f.get("year") or "")
-        n = f.get("watches") or 1
+        origin_iso = f.get("origin_release")
+        origin_txt = (f"{fmt_date(origin_iso)} "
+                      f"({esc(country_name(f.get('origin_country')))})"
+                      if origin_iso else "–")
         rows.append(
             "<tr>"
             f"<td class='t-title'>{title} "
             f"<span class='year'>({year})</span></td>"
             f"<td>{esc(f.get('director') or '–')}</td>"
-            f"<td>{esc(f.get('studio') or '–')}</td>"
-            f"<td>{esc(pick_distributor(f) or '–')}</td>"
-            f"<td class='t-date'>{fmt_date(f.get('de_release'))}</td>"
-            f"<td class='t-date'>{fmt_date(f.get('origin_release'))} "
-            f"<span class='cc'>{esc(f.get('origin_country') or '')}</span></td>"
+            f"<td class='t-date'>{origin_txt}</td>"
             f"<td class='t-date'>{fmt_date(f.get('us_release'))}</td>"
+            f"<td class='t-date'>{fmt_date(f.get('de_release'))}</td>"
             "</tr>")
     found = sum(1 for f in films if f.get("de_release")
                 or f.get("us_release") or f.get("origin_release"))
-    with_de = sum(1 for f in films if f.get("de_release"))
+    with_origin = sum(1 for f in films if f.get("origin_release"))
 
     return f"""<!doctype html>
 <html lang="en">
@@ -402,17 +357,17 @@ def render_html(films: list[dict], generated: str) -> str:
     <div class="stat-label">Films</div></div>
   <div class="stat"><div class="stat-value accent">{found}</div>
     <div class="stat-label">With a release date</div></div>
-  <div class="stat"><div class="stat-value accent">{with_de}</div>
-    <div class="stat-label">German theatrical release</div></div>
+  <div class="stat"><div class="stat-value accent">{with_origin}</div>
+    <div class="stat-label">Country-of-origin release</div></div>
 </div>
 
 <div class="scroll">
 <table>
 <thead>
-<tr><th>Film</th><th>Director</th><th>Studio</th><th>Distributor</th>
-<th>German Theatrical Release</th>
-<th>Country of Origin Theatrical Release</th>
-<th>USA Theatrical Release</th></tr>
+<tr><th>Film</th><th>Director</th>
+<th>Theatrical Release (Country of Origin)</th>
+<th>Theatrical Release (USA)</th>
+<th>Theatrical Release (Germany)</th></tr>
 </thead>
 <tbody>
 {chr(10).join(rows)}
@@ -421,9 +376,8 @@ def render_html(films: list[dict], generated: str) -> str:
 </div>
 
 <footer>
-Data: Letterboxd data export (watch dates) + The Movie Database (crew,
-companies and release dates). Distributor is best-effort from the TMDB
-release-date notes. Generated by release-dates.py.
+Data: Letterboxd data export (watch dates) + The Movie Database (crew and
+release dates). Generated by release-dates.py.
 </footer>
 </div>
 </body>
