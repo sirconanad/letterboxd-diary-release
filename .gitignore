@@ -1,0 +1,5 @@
+__pycache__/
+# regenerable TMDB lookup cache
+release-cache.json
+# generated page
+index.html
