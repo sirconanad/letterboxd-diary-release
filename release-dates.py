@@ -160,7 +160,7 @@ def _theatrical_date(entry: dict, country: str) -> tuple[str, str] | None:
     there is no theatrical row, then to any row. ``note`` often holds the
     distributor.
     """
-    if entry.get("iso_3166_1") != country:
+    if not entry or entry.get("iso_3166_1") != country:
         return None
     dates = entry.get("release_dates") or []
     pool = [d for d in dates if d.get("type") in (2, 3)] \
@@ -171,6 +171,63 @@ def _theatrical_date(entry: dict, country: str) -> tuple[str, str] | None:
     best = min(pool, key=lambda d: d.get("release_date", "9999"))
     iso = (best.get("release_date") or "")[:10] or None
     return iso, best.get("note") or ""
+
+
+def _looks_like_distributor(note: str) -> bool:
+    """Heuristic: is this release-date note a distributor / company name?
+
+    TMDB's release-date ``note`` is free text: it may carry the distributor,
+    but just as often a venue, festival, format or certification. We accept
+    a note only if it also contains a company-ish token, and reject obvious
+    non-company strings ("–" is shown for everything else).
+    """
+    low = note.strip().lower()
+    if not low or "," in low:
+        return False
+    for bad in ("festival", "filmtage", "filmtag", "filmfest", "film feast",
+                "premiere", "preis", "prize", "award", "screening", "fest",
+                "vhs", "dvd", "blu-ray", "blu ray", "4k", "uhd", "laserdisc",
+                "digital", "vod", "svod", "re-release", "rerelease",
+                "anniversary", "rerun", "om u", "german subs", "subtitles",
+                "dubbed", "original version", "kurzfilm", "short film",
+                "anime night", "film night", "movie night", "marathon",
+                "series", "70mm", "source: imdb", "visa", "cnc ", "theatrical",
+                "version", "in ten cities", "program"):
+        if bad in low:
+            return False
+    for country in ("west germany", "germany", "usa", "united states",
+                    "u.s.a.", "uk", "united kingdom", "france", "japan",
+                    "china", "italy", "austria", "switzerland", "gdr"):
+        if country in low:
+            return False
+    for city in ("new york", "los angeles", "hollywood", "london", "paris",
+                 "berlin", "tokyo", "toronto", "cannes", "venice", "sundance",
+                 "telluride", "san francisco", "seattle", "chicago", "boston",
+                 "austin", "atlanta", "miami", "denver", "portland"):
+        if city in low:
+            return False
+    # Venue-ish words, unless the company-style token already matched.
+    for venue in ("expo", "center", "shorts", "diagonale", "milano", "milan",
+                  "now ", "imax", "festival p", "preis"):
+        if venue in low:
+            return False
+    # Any known distributor / company token present?
+    for company in ("pictures", "films", "filme", "studio", "studios",
+                    "entertainment", "distribution", "distributor", "releasing",
+                    "verleih", "production", "productions", "company", "cinema",
+                    "columbia", "warner", "universal", "paramount", "disney",
+                    "20th", "century fox", "lionsgate", "a24", "netflix", "hbo",
+                    "prime video", "apple", "mubi", "criterion", "focus",
+                    "searchlight", "sony", "mka ", "tobis", "concorde",
+                    "constantin", "pathe", "pathé", "goodfellas", "janus",
+                    "ifc ", "hallmark", "roadside", "x verleih", "camino",
+                    "neue visionen", "port au prince", "piffl", "britbox",
+                    "cbs", "hulu", "amazon", "peacock", "shudder", "youtube",
+                    "fawsome", "mubi", "max ", "sammlung", "start", "studios",
+                    "wut?", "bilder", "freibeuter"):
+        if company in low:
+            return True
+    return False
 
 
 def extract_release_info(data: dict) -> dict:
@@ -194,10 +251,6 @@ def extract_release_info(data: dict) -> dict:
     origin_rel = _theatrical_date(
         release_dates.get(origin), origin) if origin in release_dates else None
 
-    # Best-effort distributor: German row note > origin note > US note.
-    distributor = next((x[1] for x in (de, origin_rel, us) if x and x[1]),
-                       None)
-
     return {
         "director": director,
         "studio": studio,
@@ -205,10 +258,19 @@ def extract_release_info(data: dict) -> dict:
         "de_release": de[0] if de else None,
         "origin_release": origin_rel[0] if origin_rel else None,
         "us_release": us[0] if us else None,
-        "distributor": distributor,
+        "de_note": de[1] if de else "",
+        "origin_note": origin_rel[1] if origin_rel else "",
+        "us_note": us[1] if us else "",
         "tmdb_id": data.get("id"),
         "tmdb_title": data.get("title"),
     }
+
+
+def pick_distributor(film: dict) -> str | None:
+    """Choose a distributor from the stored release-date notes."""
+    return next(
+        (film[k] for k in ("de_note", "origin_note", "us_note")
+         if _looks_like_distributor(film.get(k) or "")), None)
 
 
 # ----------------------------------------------------------- lookup + render
@@ -227,7 +289,8 @@ def fill_releases(films: list[dict], tmdb: TMDB, cache: dict) -> list[dict]:
         res = tmdb.search(f["title"], f["year"])
         hit = {"director": None, "studio": None, "origin_country": None,
                "de_release": None, "origin_release": None, "us_release": None,
-               "distributor": None, "tmdb_id": None, "tmdb_title": None}
+               "de_note": "", "origin_note": "", "us_note": "",
+               "tmdb_id": None, "tmdb_title": None}
         if res is None:
             print("    no TMDB match")
         else:
@@ -271,7 +334,7 @@ def render_html(films: list[dict], generated: str) -> str:
             f"<span class='year'>({year})</span></td>"
             f"<td>{esc(f.get('director') or '–')}</td>"
             f"<td>{esc(f.get('studio') or '–')}</td>"
-            f"<td>{esc(f.get('distributor') or '–')}</td>"
+            f"<td>{esc(pick_distributor(f) or '–')}</td>"
             f"<td class='t-date'>{fmt_date(f.get('de_release'))}</td>"
             f"<td class='t-date'>{fmt_date(f.get('origin_release'))} "
             f"<span class='cc'>{esc(f.get('origin_country') or '')}</span></td>"

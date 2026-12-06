@@ -9,7 +9,8 @@ Movie Database (TMDB):
 
 - **Director** — first crew member with the job "Director"
 - **Studio** — the first production company
-- **Distributor** — best-effort: the note on the theatrical release-date row
+- **Distributor** — best-effort: only release-date notes that name a company
+  (TMDB's note field is free text that often holds venues/festivals instead)
 - **German Theatrical Release** — DE theatrical (earliest type 2/3)
 - **Country of Origin Theatrical Release** — earliest theatrical in the
   film's `origin_country`
