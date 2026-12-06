@@ -15,8 +15,8 @@ Movie Database (TMDB) and shows:
 - **USA Theatrical Release** — US theatrical (earliest type 2/3)
 - **German Theatrical Release** — DE theatrical (earliest type 2/3)
 
-Rows are sorted by country-of-origin theatrical release; dates are shown as
-`DD.MM.YYYY`.
+Rows are sorted by country-of-origin theatrical release, newest first; dates
+are shown as `YYYY-MM-DD`.
 
 ## Usage
 

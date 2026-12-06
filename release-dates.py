@@ -267,17 +267,17 @@ def country_name(code) -> str:
 
 
 def fmt_date(iso) -> str:
-    """YYYY-MM-DD -> DD.MM.YYYY, or an en-dash when missing."""
+    """YYYY-MM-DD, or an en-dash when missing."""
     if not iso:
         return "–"
-    return f"{iso[8:10]}.{iso[5:7]}.{iso[0:4]}"
+    return iso
 
 
 def render_html(films: list[dict], generated: str) -> str:
     """Self-contained site presenting the release dates as a table."""
     ordered = sorted(films, key=lambda r: (
-        (r.get("origin_release") or "9999-99-99"),
-        (r.get("title") or "").lower()))
+        (r.get("origin_release") or ""),
+        (r.get("title") or "").lower()), reverse=True)
     rows = []
     for f in ordered:
         title = esc(f["title"])
